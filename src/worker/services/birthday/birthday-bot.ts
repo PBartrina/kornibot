@@ -1,5 +1,5 @@
 import type { Env } from "../../../shared/env";
-import { formatPrivateBotCommandMenu, type PrivateBotCommandName } from "../bot/command-registry";
+import { formatPrivateBotCommandMenu } from "../bot/command-registry";
 import { emptyPrivateBotCommandAccess, resolveLivePrivateBotCommandAccess, syncPrivateBotCommandsForAccess } from "../bot/command-sync";
 import { resolveRole } from "../auth/resolve-role";
 import { readGroupSettings } from "../settings/group-settings";
@@ -46,6 +46,8 @@ type CardFlowState = {
 type ParsedBirthdayYear =
   | { ok: true; year: number | null }
   | { ok: false; message: string };
+
+type BirthdayPrivateCommandName = "aniversari" | "felicitacions";
 
 const CARD_PICKER_PAGE_SIZE = 5;
 const KORNIBOT_REFERENCE_IMAGE_KEY = "deploy-assets/kornibot-profile.png";
@@ -883,7 +885,7 @@ function deepLinkMessage(command: "aniversari" | "felicitacions"): string {
     : "Obre DM amb Kornibot per guardar el teu aniversari.";
 }
 
-function botCommandFromText(text: string): PrivateBotCommandName | "menu" | null {
+function botCommandFromText(text: string): BirthdayPrivateCommandName | "menu" | null {
   const match = /^\/([a-zA-Z_]+)(?:@\w+)?(?:\s+(.+))?$/u.exec(text.trim());
   if (!match) {
     return null;

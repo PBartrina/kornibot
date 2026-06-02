@@ -1,4 +1,5 @@
 import type { Env } from "../../shared/env";
+import { handleTopicBroadcastBotUpdate } from "../services/bot/topic-broadcast-bot";
 import { handleBirthdayBotUpdate } from "../services/birthday/birthday-bot";
 import { markRawEventProjected, storeRawEvent } from "../services/events/store-raw-event";
 import { getAuditChatId } from "../services/settings/group-settings";
@@ -26,6 +27,11 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
 
   if (!normalizedUpdate) {
     return jsonResponse({ ok: true, message: "telegram update ignored" });
+  }
+
+  const topicBroadcastDisposition = await handleTopicBroadcastBotUpdate(env, normalizedUpdate);
+  if (topicBroadcastDisposition === "handled") {
+    return jsonResponse({ ok: true, message: "telegram topic broadcast update processed" });
   }
 
   const birthdayDisposition = await handleBirthdayBotUpdate(env, normalizedUpdate);

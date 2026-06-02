@@ -56,6 +56,7 @@ export async function resetAuditGroup(
   await deleteAll(env.DB, "hourly_user_metrics");
   await deleteAll(env.DB, "hourly_group_metrics");
   await deleteAll(env.DB, "monthly_user_snapshots");
+  await deleteAll(env.DB, "forum_topics");
   await deleteAll(env.DB, "messages");
   await deleteAll(env.DB, "users");
   await deleteAll(env.DB, "raw_events");

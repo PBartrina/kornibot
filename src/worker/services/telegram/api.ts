@@ -73,11 +73,13 @@ export async function sendTelegramMessage(
   chatId: number,
   text: string,
   options: {
+    messageThreadId?: number;
     replyMarkup?: unknown;
   } = {},
 ): Promise<TelegramSentMessage> {
   return callTelegramMethod<TelegramSentMessage>(env, "sendMessage", {
     chat_id: chatId,
+    ...(options.messageThreadId ? { message_thread_id: options.messageThreadId } : {}),
     text,
     disable_web_page_preview: true,
     ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),

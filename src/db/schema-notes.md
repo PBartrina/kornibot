@@ -14,7 +14,8 @@
 - keep media metadata in `D1`
 - keep media bytes in `R2`
 - keep dashboard access analytics as latest-access projection
-- keep current schema in `migrations/0001_current_schema.sql`
+- keep base schema in `migrations/0001_current_schema.sql`
+- add deployed schema changes in additive migrations
 
 ## Operational Notes
 
@@ -25,6 +26,7 @@
 - `auth_roles` stores explicit effective-role rows
 - `member_status_checks` stores Telegram membership verification snapshots
 - `telegram_chats` stores observed group registry
+- `forum_topics` stores observed topic names and active state
 - `audit_group_resets` stores destructive audit-group changes
 - `dashboard_access_hourly` stores user + role + latest access date
 
@@ -36,5 +38,6 @@
 - replies by parent or root
 - reactions by message and reactor
 - media by message
+- active topics by chat and name
 - analytics by user and time bucket
 - access analytics by user and latest access date

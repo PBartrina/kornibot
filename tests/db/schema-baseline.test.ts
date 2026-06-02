@@ -18,7 +18,12 @@ describe("schema baseline", () => {
     const migration = readFileSync(join(migrationsDir, "0001_current_schema.sql"), "utf8");
     const birthdayMigration = readFileSync(join(migrationsDir, "0002_birthday_almanac.sql"), "utf8");
 
-    expect(files).toEqual(["0001_current_schema.sql", "0002_birthday_almanac.sql", "0003_birthday_window_uniqueness.sql"]);
+    expect(files).toEqual([
+      "0001_current_schema.sql",
+      "0002_birthday_almanac.sql",
+      "0003_birthday_window_uniqueness.sql",
+      "0004_forum_topics.sql",
+    ]);
     expect(migration).not.toMatch(/\bALTER\s+TABLE\b/i);
     expect(migration).not.toMatch(/\bDROP\s+TABLE\b/i);
     expect(migration).not.toMatch(/\bRENAME\s+TO\b/i);
@@ -53,6 +58,7 @@ describe("schema baseline", () => {
       "birthday_windows",
       "bot_flow_states",
       "dashboard_access_hourly",
+      "forum_topics",
       "hourly_group_metrics",
       "hourly_user_metrics",
       "media_objects",
@@ -186,6 +192,17 @@ describe("schema baseline", () => {
       "updated_at",
       "expires_at",
     ]);
+    expect(tableColumns(db, "forum_topics")).toEqual([
+      "chat_id",
+      "message_thread_id",
+      "name",
+      "is_closed",
+      "is_hidden",
+      "created_at",
+      "last_observed_at",
+      "updated_at",
+      "last_event_id",
+    ]);
     expect(indexes(db)).toEqual([
       "idx_activity_blips_user_period",
       "idx_auth_roles_role_active",
@@ -197,6 +214,8 @@ describe("schema baseline", () => {
       "idx_birthday_windows_dates",
       "idx_birthday_windows_preset_start_unique",
       "idx_dashboard_access_hourly_last_access",
+      "idx_forum_topics_chat_active_name",
+      "idx_forum_topics_last_observed",
       "idx_hourly_user_metrics_user_bucket",
       "idx_media_objects_chat_message",
       "idx_media_objects_file_unique_id",

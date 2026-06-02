@@ -1,4 +1,4 @@
-export type PrivateBotCommandName = "aniversari" | "felicitacions";
+export type PrivateBotCommandName = "aniversari" | "felicitacions" | "kornibot";
 
 export type BotCommandAccessLevel = "audit_member" | "staff" | "superadmin";
 
@@ -41,6 +41,13 @@ const COMMANDS_BY_ACCESS_LEVEL: Record<BotCommandAccessLevel, PrivateBotCommandD
       description: "Puja imatges de felicitacio",
       accessLevel: "staff",
       menuText: "Puja imatges de felicitacio.",
+    },
+    {
+      name: "kornibot",
+      command: "kornibot",
+      description: "Envia missatge com Kornibot",
+      accessLevel: "staff",
+      menuText: "Envia missatge com Kornibot a un topic.",
     },
   ],
   superadmin: [],

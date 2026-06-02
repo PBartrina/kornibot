@@ -1,6 +1,7 @@
 import type { Env } from "../../../shared/env";
 import { archiveMedia } from "../media/archive-media";
 import { fetchTelegramFile } from "../telegram/fetch-file";
+import { projectForumTopicFromMessage } from "../topics/forum-topics";
 import type {
   NormalizedChatMemberUpdate,
   NormalizedMediaAttachment,
@@ -466,6 +467,7 @@ async function persistMessageProjection(
     )
     .run();
 
+  await projectForumTopicFromMessage(db, update, rawEventId);
   await persistReplyProjection(db, update, rawEventId);
   await persistMembershipEvents(db, env, update.chatId, update.membershipEvents, rawEventId);
   return archiveMessageMedia(db, env, update);

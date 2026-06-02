@@ -29,6 +29,9 @@ type TelegramMessage = {
   caption?: string;
   reply_to_message?: {
     message_id: number;
+    message_thread_id?: number;
+    forum_topic_created?: TelegramForumTopicCreated;
+    forum_topic_edited?: TelegramForumTopicEdited;
     reply_to_message?: {
       message_id: number;
     };
@@ -42,6 +45,24 @@ type TelegramMessage = {
   sticker?: TelegramSticker;
   new_chat_members?: TelegramUser[];
   left_chat_member?: TelegramUser;
+  forum_topic_created?: TelegramForumTopicCreated;
+  forum_topic_edited?: TelegramForumTopicEdited;
+  forum_topic_closed?: Record<string, never>;
+  forum_topic_reopened?: Record<string, never>;
+  general_forum_topic_hidden?: Record<string, never>;
+  general_forum_topic_unhidden?: Record<string, never>;
+};
+
+type TelegramForumTopicCreated = {
+  name: string;
+  icon_color: number;
+  icon_custom_emoji_id?: string;
+  is_name_implicit?: true;
+};
+
+type TelegramForumTopicEdited = {
+  name?: string;
+  icon_custom_emoji_id?: string;
 };
 
 type TelegramPhotoSize = {
@@ -182,6 +203,14 @@ export type NormalizedMessageUpdate = BaseNormalizedUpdate & {
   hasMedia: boolean;
   media: NormalizedMediaAttachment | null;
   membershipEvents: NormalizedMembershipEvent[];
+  forumTopicEvent: NormalizedForumTopicEvent | null;
+};
+
+export type NormalizedForumTopicEvent = {
+  eventType: "created" | "edited" | "closed" | "reopened" | "hidden" | "unhidden";
+  source: "message" | "reply_root";
+  messageThreadId: number | null;
+  name: string | null;
 };
 
 export type ReactionDelta = {
@@ -333,6 +362,84 @@ function normalizeMessageMembershipEvents(
   }
 
   return events;
+}
+
+function normalizeForumTopicEvent(message: TelegramMessage): NormalizedForumTopicEvent | null {
+  const messageThreadId = message.message_thread_id ?? null;
+
+  if (message.forum_topic_created) {
+    return {
+      eventType: "created",
+      source: "message",
+      messageThreadId,
+      name: message.forum_topic_created.name,
+    };
+  }
+
+  if (message.forum_topic_edited) {
+    return {
+      eventType: "edited",
+      source: "message",
+      messageThreadId,
+      name: message.forum_topic_edited.name ?? null,
+    };
+  }
+
+  if (message.forum_topic_closed) {
+    return {
+      eventType: "closed",
+      source: "message",
+      messageThreadId,
+      name: null,
+    };
+  }
+
+  if (message.forum_topic_reopened) {
+    return {
+      eventType: "reopened",
+      source: "message",
+      messageThreadId,
+      name: null,
+    };
+  }
+
+  if (message.general_forum_topic_hidden) {
+    return {
+      eventType: "hidden",
+      source: "message",
+      messageThreadId,
+      name: null,
+    };
+  }
+
+  if (message.general_forum_topic_unhidden) {
+    return {
+      eventType: "unhidden",
+      source: "message",
+      messageThreadId,
+      name: null,
+    };
+  }
+
+  if (message.reply_to_message?.forum_topic_created) {
+    return {
+      eventType: "created",
+      source: "reply_root",
+      messageThreadId: message.reply_to_message.message_thread_id ?? message.message_thread_id ?? null,
+      name: message.reply_to_message.forum_topic_created.name,
+    };
+  }
+
+  if (message.reply_to_message?.forum_topic_edited) {
+    return {
+      eventType: "edited",
+      source: "reply_root",
+      messageThreadId: message.reply_to_message.message_thread_id ?? message.message_thread_id ?? null,
+      name: message.reply_to_message.forum_topic_edited.name ?? null,
+    };
+  }
+
+  return null;
 }
 
 function isActiveChatMember(member: TelegramChatMember): boolean {
@@ -524,6 +631,7 @@ function normalizeMessageUpdate(
     hasMedia: media !== null && hasMedia(rawMessage),
     media,
     membershipEvents: normalizeMessageMembershipEvents(rawMessage, observedAt, fromUser?.userId ?? null),
+    forumTopicEvent: normalizeForumTopicEvent(rawMessage),
   };
 }
 
