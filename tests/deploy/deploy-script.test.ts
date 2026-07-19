@@ -9,7 +9,7 @@ import {
   buildDeployAssetObjectKey,
   buildCommandPlan,
   collectWorkerSecrets,
-  deriveApiBaseUrlFromWorkerDeployOutput,
+  getProductionDashboardEnv,
   getRequiredDashboardEnv,
   getPromptDefaultValue,
   listDeployAssets,
@@ -182,7 +182,9 @@ describe("deploy script helpers", () => {
       "wrangler",
       "pages",
       "deploy",
-      "src/dashboard/dist",
+      "dist",
+      "--cwd",
+      "src/dashboard",
       "--project-name",
       "kornibot-console",
       "--branch",
@@ -242,16 +244,14 @@ describe("deploy script helpers", () => {
     ])).toEqual(["stale-main"]);
   });
 
-  it("derives API base URL from worker deploy output", () => {
-    const output = `
-      Uploaded kornibot-v0-1-foundation
-      Deployed kornibot-v0-1-foundation triggers (3.21 sec)
-        https://kornibot-v0-1-foundation.example.workers.dev
-    `;
-
-    expect(deriveApiBaseUrlFromWorkerDeployOutput(output)).toBe(
-      "https://kornibot-v0-1-foundation.example.workers.dev",
-    );
+  it("keeps production dashboard API requests same-origin", () => {
+    expect(getProductionDashboardEnv({
+      VITE_API_BASE_URL: "https://kornibot-v0-1-foundation.example.workers.dev",
+      VITE_TELEGRAM_BOT_USERNAME: "kornibot_bot",
+    })).toEqual({
+      apiBaseUrl: "",
+      telegramBotUsername: "kornibot_bot",
+    });
   });
 
   it("returns default prompt hint for Pages project", () => {

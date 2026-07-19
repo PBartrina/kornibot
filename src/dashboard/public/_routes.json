@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "include": [
+    "/auth/*",
+    "/api/*",
+    "/assets/kornibot-judge.gif",
+    "/assets/kornibot-profile.png"
+  ],
+  "exclude": []
+}

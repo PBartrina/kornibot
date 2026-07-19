@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 
 const PLACEHOLDER_D1_ID = "00000000-0000-0000-0000-000000000000";
 const DEFAULT_WRANGLER_CONFIG_PATH = "wrangler.jsonc";
+const DEFAULT_PAGES_PROJECT_PATH = "src/dashboard";
 const DEFAULT_DASHBOARD_DIST_PATH = "src/dashboard/dist";
 const DEFAULT_D1_NAME = "kornibot";
 const DEFAULT_R2_BUCKET = "kornibot-media-dev";
@@ -65,11 +66,6 @@ export type CommandPlanStep = {
 
 export type DashboardEnv = {
   apiBaseUrl: string;
-  telegramBotUsername: string;
-};
-
-type PartialDashboardEnv = {
-  apiBaseUrl?: string;
   telegramBotUsername: string;
 };
 
@@ -215,6 +211,21 @@ export function getRequiredDashboardEnv(
 
   return {
     apiBaseUrl,
+    telegramBotUsername,
+  };
+}
+
+export function getProductionDashboardEnv(
+  env: Record<string, string | undefined>,
+): DashboardEnv {
+  const telegramBotUsername = env.VITE_TELEGRAM_BOT_USERNAME?.trim();
+
+  if (!telegramBotUsername) {
+    throw new Error("Missing required env: VITE_TELEGRAM_BOT_USERNAME");
+  }
+
+  return {
+    apiBaseUrl: "",
     telegramBotUsername,
   };
 }
@@ -460,7 +471,9 @@ function buildReleaseStep(input: {
           "wrangler",
           "pages",
           "deploy",
-          input.dashboardDistPath,
+          relative(DEFAULT_PAGES_PROJECT_PATH, input.dashboardDistPath) || ".",
+          "--cwd",
+          DEFAULT_PAGES_PROJECT_PATH,
           "--project-name",
           input.pagesProjectName,
           "--branch",
@@ -469,16 +482,6 @@ function buildReleaseStep(input: {
       },
     ],
   };
-}
-
-export function deriveApiBaseUrlFromWorkerDeployOutput(output: string): string | null {
-  const matches = output.match(/https?:\/\/[^\s]+/g);
-
-  if (!matches) {
-    return null;
-  }
-
-  return matches.find((match) => /^https:\/\/.+/.test(match)) ?? matches[0] ?? null;
 }
 
 export function getPromptDefaultValue(key: keyof DeployConfig): string | undefined {
@@ -1003,19 +1006,6 @@ function loadDashboardEnv(config: DeployConfig): DashboardEnv {
   return getRequiredDashboardEnv(config);
 }
 
-function loadPartialDashboardEnv(config: DeployConfig): PartialDashboardEnv {
-  const telegramBotUsername = config.VITE_TELEGRAM_BOT_USERNAME?.trim();
-
-  if (!telegramBotUsername) {
-    throw new Error("Missing required env: VITE_TELEGRAM_BOT_USERNAME");
-  }
-
-  return {
-    apiBaseUrl: config.VITE_API_BASE_URL?.trim() || undefined,
-    telegramBotUsername,
-  };
-}
-
 function findDatabaseIdByName(databases: D1Database[], databaseName: string): string | null {
   const match = databases.find((database) => database.name === databaseName);
   return match?.uuid ?? null;
@@ -1187,13 +1177,13 @@ function runStaticStep(step: CommandPlanStep, cwd: string, dryRun: boolean): voi
   }
 }
 
-function runDeployAllWithAutoApiUrl(
+function runDeployAllWithSameOriginApi(
   cwd: string,
   dryRun: boolean,
   config: DeployConfig,
   pagesProjectName: string,
   dashboardDistPath: string,
-  dashboardEnv: PartialDashboardEnv,
+  dashboardEnv: DashboardEnv,
 ): void {
   runProvision(cwd, dryRun, config);
 
@@ -1227,32 +1217,15 @@ function runDeployAllWithAutoApiUrl(
     );
     syncWorkerSecrets(cwd, dryRun, wranglerConfigPath, config);
 
-    let apiBaseUrl = dashboardEnv.apiBaseUrl;
-    const workerDeploy = runCommand(["wrangler", "deploy", "--config", wranglerConfigPath], {
+    runCommand(["wrangler", "deploy", "--config", wranglerConfigPath], {
       cwd,
-      capture: !dryRun && !apiBaseUrl,
-      echoCaptured: !dryRun && !apiBaseUrl,
       dryRun,
     });
-
-    if (!apiBaseUrl) {
-      apiBaseUrl = dryRun
-        ? "https://<auto-from-worker-deploy>"
-        : deriveApiBaseUrlFromWorkerDeployOutput(
-          `${workerDeploy.stdout}\n${workerDeploy.stderr}`,
-        ) ?? undefined;
-    }
-
-    if (!apiBaseUrl) {
-      throw new Error(
-        "Could not determine VITE_API_BASE_URL from worker deploy output. Set VITE_API_BASE_URL explicitly.",
-      );
-    }
 
     runCommand(["pnpm", "--dir", "src/dashboard", "build"], {
       cwd,
       env: {
-        VITE_API_BASE_URL: apiBaseUrl,
+        VITE_API_BASE_URL: dashboardEnv.apiBaseUrl,
         VITE_TELEGRAM_BOT_USERNAME: dashboardEnv.telegramBotUsername,
       },
       dryRun,
@@ -1264,7 +1237,9 @@ function runDeployAllWithAutoApiUrl(
       "wrangler",
       "pages",
       "deploy",
-      dashboardDistPath,
+      relative(DEFAULT_PAGES_PROJECT_PATH, dashboardDistPath) || ".",
+      "--cwd",
+      DEFAULT_PAGES_PROJECT_PATH,
       "--project-name",
       pagesProjectName,
       "--branch",
@@ -1372,13 +1347,13 @@ async function runCommandGroup(
       throw new Error("Missing required env: CLOUDFLARE_PAGES_PROJECT");
     }
 
-    runDeployAllWithAutoApiUrl(
+    runDeployAllWithSameOriginApi(
       cwd,
       dryRun,
       config,
       pagesProjectName,
       dashboardDistPath,
-      loadPartialDashboardEnv(config),
+      getProductionDashboardEnv(config),
     );
     return;
   }

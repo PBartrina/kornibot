@@ -1,0 +1,12 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "kornibot-console",
+  "pages_build_output_dir": "dist",
+  "compatibility_date": "2026-05-01",
+  "services": [
+    {
+      "binding": "KORNIBOT_API",
+      "service": "kornibot-v0-1-foundation"
+    }
+  ]
+}
