@@ -29,6 +29,7 @@
 - `forum_topics` stores observed topic names and active state
 - `audit_group_resets` stores destructive audit-group changes
 - `dashboard_access_hourly` stores user + role + latest access date
+- `telegram_media_cache` maps media kind + SHA-256 to reusable Telegram file ids
 
 ## Hot-Path Indexes
 

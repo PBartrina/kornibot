@@ -192,6 +192,16 @@ CREATE INDEX IF NOT EXISTS idx_media_objects_file_unique_id
 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_objects_message_file_unique
   ON media_objects(chat_id, message_id, telegram_file_unique_id);
 
+CREATE TABLE IF NOT EXISTS telegram_media_cache (
+  media_kind TEXT NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  file_unique_id TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (media_kind, content_sha256)
+);
+
 CREATE TABLE IF NOT EXISTS auth_roles (
   user_id INTEGER NOT NULL,
   role TEXT NOT NULL,

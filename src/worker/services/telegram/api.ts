@@ -20,6 +20,13 @@ export type TelegramSentMessage = {
   message_id: number;
 };
 
+export type TelegramSentStickerMessage = TelegramSentMessage & {
+  sticker: {
+    file_id: string;
+    file_unique_id: string;
+  };
+};
+
 export type TelegramBotCommand = {
   command: string;
   description: string;
@@ -131,6 +138,41 @@ export async function sendTelegramPhoto(
 
   if (!response.ok || parsed.ok === false || parsed.result === undefined) {
     throw new TelegramApiError(parsed.description ?? `Telegram sendPhoto failed with HTTP ${response.status}`);
+  }
+
+  return parsed.result;
+}
+
+export function sendTelegramStickerByFileId(
+  env: Env,
+  chatId: number,
+  fileId: string,
+): Promise<TelegramSentStickerMessage> {
+  return callTelegramMethod<TelegramSentStickerMessage>(env, "sendSticker", {
+    chat_id: chatId,
+    sticker: fileId,
+  });
+}
+
+export async function uploadTelegramSticker(
+  env: Env,
+  chatId: number,
+  sticker: Blob,
+  fileName: string,
+): Promise<TelegramSentStickerMessage> {
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set("sticker", sticker, fileName);
+
+  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendSticker`, {
+    method: "POST",
+    body: form,
+  });
+  const parsed = await response.json<TelegramApiResponse<TelegramSentStickerMessage>>()
+    .catch((): TelegramApiResponse<TelegramSentStickerMessage> => ({}));
+
+  if (!response.ok || parsed.ok === false || parsed.result === undefined) {
+    throw new TelegramApiError(parsed.description ?? `Telegram sendSticker failed with HTTP ${response.status}`);
   }
 
   return parsed.result;

@@ -23,6 +23,7 @@ describe("schema baseline", () => {
       "0002_birthday_almanac.sql",
       "0003_birthday_window_uniqueness.sql",
       "0004_forum_topics.sql",
+      "0005_telegram_media_cache.sql",
     ]);
     expect(migration).not.toMatch(/\bALTER\s+TABLE\b/i);
     expect(migration).not.toMatch(/\bDROP\s+TABLE\b/i);
@@ -73,6 +74,7 @@ describe("schema baseline", () => {
       "reaction_events",
       "settings",
       "telegram_chats",
+      "telegram_media_cache",
       "user_membership_events",
       "user_membership_periods",
       "users",
@@ -202,6 +204,14 @@ describe("schema baseline", () => {
       "last_observed_at",
       "updated_at",
       "last_event_id",
+    ]);
+    expect(tableColumns(db, "telegram_media_cache")).toEqual([
+      "media_kind",
+      "content_sha256",
+      "file_name",
+      "file_id",
+      "file_unique_id",
+      "updated_at",
     ]);
     expect(indexes(db)).toEqual([
       "idx_activity_blips_user_period",
