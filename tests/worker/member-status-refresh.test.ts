@@ -132,13 +132,13 @@ describe("member status refresh", () => {
         commands: [
           { command: "menu", description: "Mostra les comandes disponibles" },
           { command: "aniversari", description: "Guarda el teu aniversari" },
+          { command: "felicitacions", description: "Puja imatges de felicitacio" },
         ],
       },
       {
         scope: { type: "chat", chat_id: 200 },
         commands: [
           { command: "menu", description: "Mostra les comandes disponibles" },
-          { command: "felicitacions", description: "Puja imatges de felicitacio" },
           { command: "kornibot", description: "Envia missatge com Kornibot" },
         ],
       },

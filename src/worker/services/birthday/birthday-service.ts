@@ -9,6 +9,7 @@ type BirthdayPreferenceRow = {
   day: number;
   year: number | null;
   wants_ai_card: number;
+  allows_portrait_use: number | null;
   prompt_ideas_json: string;
   updated_at: string;
 };
@@ -68,8 +69,16 @@ type BirthdayCardMemberTargetRow = {
   username: string | null;
   nickname: string | null;
   first_name: string | null;
-  month: number | null;
-  day: number | null;
+  month: number;
+  day: number;
+  wants_ai_card: number;
+  allows_portrait_use: number | null;
+  prompt_ideas_json: string;
+  available_card_count: number;
+  own_card_id: number | null;
+  own_card_r2_key: string | null;
+  own_card_file_name: string | null;
+  own_card_mime_type: string | null;
 };
 
 type IdRow = {
@@ -86,6 +95,7 @@ export type BirthdayPreference = {
   day: number;
   year: number | null;
   wantsAiCard: boolean;
+  allowsPortraitUse: boolean | null;
   promptIdeas: string[];
   updatedAt: string;
   customCard: BirthdayCard | null;
@@ -127,8 +137,18 @@ export type BirthdayCardMemberTarget = {
   username: string | null;
   nickname: string | null;
   firstName: string | null;
-  month: number | null;
-  day: number | null;
+  month: number;
+  day: number;
+  wantsAiCard: boolean;
+  allowsPortraitUse: boolean;
+  promptIdeas: string[];
+  availableCardCount: number;
+  ownAvailableCard: {
+    id: number;
+    r2Key: string;
+    fileName: string | null;
+    mimeType: string | null;
+  } | null;
 };
 
 export type BirthdayInput = {
@@ -136,6 +156,7 @@ export type BirthdayInput = {
   day: number;
   year: number | null;
   wantsAiCard: boolean;
+  allowsPortraitUse: boolean | null;
   promptIdeas: string[];
 };
 
@@ -270,6 +291,7 @@ function toPreference(row: BirthdayPreferenceRow, customCard: BirthdayCard | nul
     day: row.day,
     year: row.year,
     wantsAiCard: row.wants_ai_card === 1,
+    allowsPortraitUse: row.allows_portrait_use === null ? null : row.allows_portrait_use === 1,
     promptIdeas: parsePromptIdeas(row.prompt_ideas_json),
     updatedAt: row.updated_at,
     customCard,
@@ -416,15 +438,17 @@ export async function upsertBirthdayPreference(
         day,
         year,
         wants_ai_card,
+        allows_portrait_use,
         prompt_ideas_json,
         updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         month = excluded.month,
         day = excluded.day,
         year = excluded.year,
         wants_ai_card = excluded.wants_ai_card,
+        allows_portrait_use = excluded.allows_portrait_use,
         prompt_ideas_json = excluded.prompt_ideas_json,
         updated_at = excluded.updated_at
     `)
@@ -434,14 +458,11 @@ export async function upsertBirthdayPreference(
       normalizedInput.day,
       normalizedInput.year,
       normalizedInput.wantsAiCard ? 1 : 0,
+      normalizedInput.allowsPortraitUse === null ? null : normalizedInput.allowsPortraitUse ? 1 : 0,
       JSON.stringify(normalizedInput.promptIdeas),
       new Date().toISOString(),
     )
     .run();
-
-  if (!normalizedInput.wantsAiCard) {
-    await disableMemberBirthdayCards(db, userId);
-  }
 
   const saved = await queryBirthdayPreference(db, userId);
   if (!saved) {
@@ -464,6 +485,12 @@ async function disableMemberBirthdayCards(db: D1DatabaseLike, userId: number): P
       WHERE scope_type = 'member'
         AND user_id = ?
         AND state = 'available'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM birthday_send_log
+          WHERE birthday_send_log.birthday_card_id = birthday_cards.id
+            AND birthday_send_log.status IN ('pending', 'failed', 'sending')
+        )
     `)
     .bind(new Date().toISOString(), userId)
     .run();
@@ -474,7 +501,15 @@ export async function queryBirthdayPreference(
   userId: number,
 ): Promise<BirthdayPreference | null> {
   const row = await db.prepare(`
-      SELECT user_id, month, day, year, wants_ai_card, prompt_ideas_json, updated_at
+      SELECT
+        user_id,
+        month,
+        day,
+        year,
+        wants_ai_card,
+        allows_portrait_use,
+        prompt_ideas_json,
+        updated_at
       FROM birthday_preferences
       WHERE user_id = ?
     `)
@@ -491,6 +526,7 @@ export async function queryBirthdayPreference(
       WHERE scope_type = 'member'
         AND user_id = ?
         AND state = 'available'
+        AND deleting_at IS NULL
       ORDER BY uploaded_at DESC, id DESC
       LIMIT 1
     `)
@@ -559,6 +595,7 @@ export async function listBirthdayWindows(db: D1DatabaseLike): Promise<BirthdayW
 
 export async function listBirthdayCardMemberTargets(
   db: D1DatabaseLike,
+  uploaderUserId: number,
 ): Promise<BirthdayCardMemberTarget[]> {
   const rows = await db.prepare(`
       SELECT
@@ -567,16 +604,52 @@ export async function listBirthdayCardMemberTargets(
         users.nickname,
         users.first_name,
         birthday_preferences.month,
-        birthday_preferences.day
+        birthday_preferences.day,
+        birthday_preferences.wants_ai_card,
+        birthday_preferences.allows_portrait_use,
+        birthday_preferences.prompt_ideas_json,
+        COUNT(DISTINCT available_cards.id) AS available_card_count,
+        own_card.id AS own_card_id,
+        own_card.r2_key AS own_card_r2_key,
+        own_card.file_name AS own_card_file_name,
+        own_card.mime_type AS own_card_mime_type
       FROM users
-      LEFT JOIN birthday_preferences
+      INNER JOIN birthday_preferences
         ON birthday_preferences.user_id = users.user_id
+      LEFT JOIN birthday_cards AS available_cards
+        ON available_cards.scope_type = 'member'
+        AND available_cards.user_id = users.user_id
+        AND available_cards.state = 'available'
+        AND available_cards.deleting_at IS NULL
+      LEFT JOIN birthday_cards AS own_card
+        ON own_card.scope_type = 'member'
+        AND own_card.user_id = users.user_id
+        AND own_card.state = 'available'
+        AND own_card.deleting_at IS NULL
+        AND own_card.uploaded_by_user_id = ?
       WHERE users.is_bot = 0
-        AND COALESCE(users.last_membership_status, 'member') IN ('member', 'administrator', 'creator', 'restricted')
+        AND users.user_id <> ?
+        AND users.last_membership_status IN ('member', 'administrator', 'creator')
+      GROUP BY
+        users.user_id,
+        users.username,
+        users.nickname,
+        users.first_name,
+        birthday_preferences.month,
+        birthday_preferences.day,
+        birthday_preferences.wants_ai_card,
+        birthday_preferences.allows_portrait_use,
+        birthday_preferences.prompt_ideas_json,
+        own_card.id,
+        own_card.r2_key,
+        own_card.file_name,
+        own_card.mime_type
       ORDER BY
+        available_card_count ASC,
         LOWER(COALESCE(users.nickname, users.first_name, users.username, CAST(users.user_id AS TEXT))) ASC,
         users.user_id ASC
     `)
+    .bind(uploaderUserId, uploaderUserId)
     .all<BirthdayCardMemberTargetRow>();
 
   return rows.results.map((row) => ({
@@ -586,6 +659,18 @@ export async function listBirthdayCardMemberTargets(
     firstName: row.first_name,
     month: row.month,
     day: row.day,
+    wantsAiCard: row.wants_ai_card === 1,
+    allowsPortraitUse: row.allows_portrait_use === 1,
+    promptIdeas: parsePromptIdeas(row.prompt_ideas_json),
+    availableCardCount: row.available_card_count,
+    ownAvailableCard: row.own_card_id !== null && row.own_card_r2_key
+      ? {
+          id: row.own_card_id,
+          r2Key: row.own_card_r2_key,
+          fileName: row.own_card_file_name,
+          mimeType: row.own_card_mime_type,
+        }
+      : null,
   }));
 }
 
@@ -727,6 +812,9 @@ export async function createBirthdayCard(
   if (input.scopeType === "member" && !input.userId) {
     throw new Error("userId is required for member cards");
   }
+  if (input.scopeType === "member" && input.userId === input.uploadedByUserId) {
+    throw new Error("uploaders cannot create their own member card");
+  }
   if (!input.file.type.startsWith("image/")) {
     throw new Error("card file must be an image");
   }
@@ -744,42 +832,51 @@ export async function createBirthdayCard(
     },
   });
 
-  const result = await env.DB.prepare(`
-      INSERT INTO birthday_cards (
-        scope_type,
-        window_id,
-        user_id,
-        state,
-        r2_key,
-        file_name,
-        mime_type,
-        size_bytes,
-        uploaded_by_user_id,
-        uploaded_at
+  try {
+    const result = await env.DB.prepare(`
+        INSERT INTO birthday_cards (
+          scope_type,
+          window_id,
+          user_id,
+          state,
+          r2_key,
+          file_name,
+          mime_type,
+          size_bytes,
+          uploaded_by_user_id,
+          uploaded_at
+        )
+        VALUES (?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)
+      `)
+      .bind(
+        input.scopeType,
+        input.windowId,
+        input.userId,
+        key,
+        input.file.name,
+        input.file.type || DEFAULT_CARD_MIME_TYPE,
+        input.file.size,
+        input.uploadedByUserId,
+        now,
       )
-      VALUES (?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)
-    `)
-    .bind(
-      input.scopeType,
-      input.windowId,
-      input.userId,
-      key,
-      input.file.name,
-      input.file.type || DEFAULT_CARD_MIME_TYPE,
-      input.file.size,
-      input.uploadedByUserId,
-      now,
-    )
-    .run();
+      .run();
 
-  const row = await env.DB.prepare("SELECT * FROM birthday_cards WHERE id = ?")
-    .bind(result.meta.last_row_id)
-    .first<BirthdayCardRow>();
-  if (!row) {
-    throw new Error("birthday card was not saved");
+    const row = await env.DB.prepare("SELECT * FROM birthday_cards WHERE id = ?")
+      .bind(result.meta.last_row_id)
+      .first<BirthdayCardRow>();
+    if (!row) {
+      throw new Error("birthday card was not saved");
+    }
+
+    return toCard(row);
+  } catch (error) {
+    try {
+      await deleteBirthdayCardObject(env.MEDIA_BUCKET, key);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "birthday card save and R2 rollback failed");
+    }
+    throw error;
   }
-
-  return toCard(row);
 }
 
 async function assertCardScopeTargets(
@@ -800,11 +897,19 @@ async function assertCardScopeTargets(
   }
 
   if (input.scopeType === "member") {
-    const row = await db.prepare("SELECT user_id AS id FROM users WHERE user_id = ?")
+    const row = await db.prepare(`
+        SELECT users.user_id AS id
+        FROM users
+        INNER JOIN birthday_preferences
+          ON birthday_preferences.user_id = users.user_id
+        WHERE users.user_id = ?
+          AND users.is_bot = 0
+          AND users.last_membership_status IN ('member', 'administrator', 'creator')
+      `)
       .bind(input.userId)
       .first<IdRow>();
     if (!row) {
-      throw new Error("member not found");
+      throw new Error("birthday member not available");
     }
   }
 }
@@ -855,6 +960,108 @@ export async function queryBirthdayCard(
     .bind(cardId)
     .first<BirthdayCardRow>();
   return row ? toCard(row) : null;
+}
+
+export async function deleteOwnAvailableBirthdayCard(
+  env: Env,
+  input: {
+    cardId: number;
+    recipientUserId: number;
+    uploaderUserId: number;
+  },
+): Promise<"deleted" | "busy" | "not_found"> {
+  const now = new Date();
+  const deleteToken = crypto.randomUUID();
+  const claimed = await env.DB.prepare(`
+      UPDATE birthday_cards
+      SET deleting_at = ?,
+          delete_token = ?
+      WHERE id = ?
+        AND scope_type = 'member'
+        AND user_id = ?
+        AND uploaded_by_user_id = ?
+        AND state = 'available'
+        AND (
+          deleting_at IS NULL
+          OR deleting_at < ?
+        )
+    `)
+    .bind(
+      now.toISOString(),
+      deleteToken,
+      input.cardId,
+      input.recipientUserId,
+      input.uploaderUserId,
+      new Date(now.getTime() - 5 * 60 * 1000).toISOString(),
+    )
+    .run();
+  if (claimed.meta.changes !== 1) {
+    const existing = await env.DB.prepare(`
+        SELECT id
+        FROM birthday_cards
+        WHERE id = ?
+          AND scope_type = 'member'
+          AND user_id = ?
+          AND uploaded_by_user_id = ?
+          AND state = 'available'
+      `)
+      .bind(input.cardId, input.recipientUserId, input.uploaderUserId)
+      .first<IdRow>();
+    return existing ? "busy" : "not_found";
+  }
+
+  const row = await env.DB.prepare(`
+      SELECT r2_key
+      FROM birthday_cards
+      WHERE id = ?
+        AND delete_token = ?
+    `)
+    .bind(input.cardId, deleteToken)
+    .first<{ r2_key: string }>();
+  if (!row) {
+    return "not_found";
+  }
+
+  try {
+    await deleteBirthdayCardObject(env.MEDIA_BUCKET, row.r2_key);
+  } catch (error) {
+    await env.DB.prepare(`
+        UPDATE birthday_cards
+        SET deleting_at = NULL,
+            delete_token = NULL
+        WHERE id = ?
+          AND delete_token = ?
+      `)
+      .bind(input.cardId, deleteToken)
+      .run();
+    throw error;
+  }
+
+  const result = await env.DB.prepare(`
+      DELETE FROM birthday_cards
+      WHERE id = ?
+        AND delete_token = ?
+    `)
+    .bind(input.cardId, deleteToken)
+    .run();
+  if (result.meta.changes !== 1) {
+    return "not_found";
+  }
+
+  return "deleted";
+}
+
+async function deleteBirthdayCardObject(bucket: R2Bucket, key: string): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await bucket.delete(key);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 export async function queryBirthdayAlmanac(
@@ -917,6 +1124,7 @@ export async function queryBirthdayAlmanac(
             WHERE birthday_cards.scope_type = 'member'
               AND birthday_cards.user_id = users.user_id
               AND birthday_cards.state = 'available'
+              AND birthday_cards.deleting_at IS NULL
           ) AS member_card_count
         FROM birthday_preferences
         INNER JOIN users ON users.user_id = birthday_preferences.user_id
@@ -980,6 +1188,7 @@ async function listAvailableGenericCards(
       SELECT id, scope_type, window_id, uploaded_at
       FROM birthday_cards
       WHERE state = 'available'
+        AND deleting_at IS NULL
         AND scope_type IN ('global', 'window')
       ORDER BY uploaded_at ASC, id ASC
     `)

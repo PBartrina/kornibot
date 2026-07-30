@@ -24,6 +24,8 @@ describe("schema baseline", () => {
       "0003_birthday_window_uniqueness.sql",
       "0004_forum_topics.sql",
       "0005_telegram_media_cache.sql",
+      "0006_birthday_portrait_consent.sql",
+      "0007_birthday_card_author_uniqueness.sql",
     ]);
     expect(migration).not.toMatch(/\bALTER\s+TABLE\b/i);
     expect(migration).not.toMatch(/\bDROP\s+TABLE\b/i);
@@ -147,6 +149,7 @@ describe("schema baseline", () => {
       "prompt_ideas_json",
       "created_at",
       "updated_at",
+      "allows_portrait_use",
     ]);
     expect(tableColumns(db, "birthday_cards")).toEqual([
       "id",
@@ -165,6 +168,8 @@ describe("schema baseline", () => {
       "used_at",
       "used_for_user_id",
       "disabled_at",
+      "deleting_at",
+      "delete_token",
     ]);
     expect(tableColumns(db, "birthday_windows")).toEqual([
       "id",
@@ -216,6 +221,7 @@ describe("schema baseline", () => {
     expect(indexes(db)).toEqual([
       "idx_activity_blips_user_period",
       "idx_auth_roles_role_active",
+      "idx_birthday_cards_member_author_available_unique",
       "idx_birthday_cards_scope_state",
       "idx_birthday_cards_user_state",
       "idx_birthday_cards_window_state",
@@ -320,6 +326,106 @@ describe("schema baseline", () => {
           )
           VALUES ('nadal', 'Nadal', '2026-12-20', '2027-01-06', '#7ab7ff', 1, '2026-05-01T00:00:00.000Z')
         `).run();
+      }).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("allows one available member card per author and recipient", () => {
+    const db = new SqliteD1Database();
+    contexts.push(db);
+    db.sqlite.exec(`
+      INSERT INTO users (user_id, first_name, updated_at)
+      VALUES
+        (100, 'Ada', '2026-07-30T10:00:00.000Z'),
+        (200, 'Lin', '2026-07-30T10:00:00.000Z');
+
+      INSERT INTO birthday_cards (
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        uploaded_by_user_id
+      )
+      VALUES ('member', 200, 'available', 'birthday/cards/member/200/first.png', 100);
+    `);
+
+    expect(() => {
+      db.sqlite.exec(`
+        INSERT INTO birthday_cards (
+          scope_type,
+          user_id,
+          state,
+          r2_key,
+          uploaded_by_user_id
+        )
+        VALUES ('member', 200, 'available', 'birthday/cards/member/200/second.png', 100);
+      `);
+    }).toThrow();
+
+    expect(() => {
+      db.sqlite.exec(`
+        INSERT INTO birthday_cards (
+          scope_type,
+          user_id,
+          state,
+          r2_key,
+          uploaded_by_user_id
+        )
+        VALUES ('member', 200, 'used', 'birthday/cards/member/200/used.png', 100);
+      `);
+    }).not.toThrow();
+  });
+
+  it("preserves the newest legacy member card before enforcing author uniqueness", () => {
+    const migrationsDir = resolve(process.cwd(), "migrations");
+    const db = new DatabaseSync(":memory:");
+
+    try {
+      db.exec(readFileSync(join(migrationsDir, "0001_current_schema.sql"), "utf8"));
+      db.exec("DROP INDEX idx_birthday_cards_member_author_available_unique");
+      db.exec(`
+        INSERT INTO users (user_id, first_name, updated_at)
+        VALUES (200, 'Lin', '2026-07-30T10:00:00.000Z');
+
+        INSERT INTO birthday_cards (
+          id,
+          scope_type,
+          user_id,
+          state,
+          r2_key,
+          uploaded_by_user_id,
+          uploaded_at
+        )
+        VALUES
+          (10, 'member', 200, 'available', 'birthday/cards/member/200/older.png', 100, '2026-07-29T10:00:00.000Z'),
+          (11, 'member', 200, 'available', 'birthday/cards/member/200/newer.png', 100, '2026-07-30T10:00:00.000Z'),
+          (12, 'member', 200, 'available', 'birthday/cards/member/200/other-author.png', 300, '2026-07-28T10:00:00.000Z');
+      `);
+
+      db.exec(readFileSync(join(migrationsDir, "0007_birthday_card_author_uniqueness.sql"), "utf8"));
+
+      expect(db.prepare(`
+        SELECT id, state, disabled_at IS NOT NULL AS has_disabled_at
+        FROM birthday_cards
+        ORDER BY id
+      `).all()).toEqual([
+        { id: 10, state: "disabled", has_disabled_at: 1 },
+        { id: 11, state: "available", has_disabled_at: 0 },
+        { id: 12, state: "available", has_disabled_at: 0 },
+      ]);
+      expect(() => {
+        db.exec(`
+          INSERT INTO birthday_cards (
+            scope_type,
+            user_id,
+            state,
+            r2_key,
+            uploaded_by_user_id
+          )
+          VALUES ('member', 200, 'available', 'birthday/cards/member/200/duplicate.png', 100);
+        `);
       }).toThrow();
     } finally {
       db.close();

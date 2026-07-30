@@ -118,6 +118,9 @@ function buildBirthdayPrompt(name: string, birthday: BirthdayPreference | null |
   return [
     `Birthday card for ${name}.`,
     "Include Kornibot, a colorful robotic unicorn mascot, as a friendly companion.",
+    birthday?.allowsPortraitUse === true
+      ? "The member explicitly authorized use of their own portrait or likeness in this card."
+      : "Do not use, infer, reconstruct, or imitate the member's portrait or likeness. Personalize only from the listed ideas.",
     `Use these ideas: ${ideas}.`,
     "Use inspired-by language and do not copy protected characters directly.",
     "Warm Barcelona community birthday mood. No text-heavy layout.",
@@ -402,10 +405,22 @@ function BirthdayProfilePanel(props: {
         Targeta AI
       </label>
       {wantsAiCard ? (
-        <label className="filter-field">
-          <span>Idees</span>
-          <textarea value={ideasText} onChange={(event) => setIdeasText(event.target.value)} placeholder="series, llibres, hobbies" />
-        </label>
+        <>
+          <div className="birthday-portrait-use">
+            <span>Ús de la imatge pròpia</span>
+            <strong>
+              {(props.birthday?.allowsPortraitUse ?? null) === null
+                ? "No configurat — no utilitzar la imatge"
+                : props.birthday?.allowsPortraitUse
+                  ? "Autoritzat"
+                  : "No autoritzat"}
+            </strong>
+          </div>
+          <label className="filter-field">
+            <span>Idees</span>
+            <textarea value={ideasText} onChange={(event) => setIdeasText(event.target.value)} placeholder="series, llibres, hobbies" />
+          </label>
+        </>
       ) : null}
       <div className="profile-action-row">
         <button className="primary-button" disabled={busy} onClick={() => void saveBirthday()} type="button">

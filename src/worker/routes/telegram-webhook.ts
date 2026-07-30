@@ -1,6 +1,6 @@
 import type { Env } from "../../shared/env";
 import { handleTopicBroadcastBotUpdate } from "../services/bot/topic-broadcast-bot";
-import { handleBirthdayBotUpdate } from "../services/birthday/birthday-bot";
+import { cancelBirthdayCardFlowOnPrivateCommand, handleBirthdayBotUpdate } from "../services/birthday/birthday-bot";
 import { markRawEventProjected, storeRawEvent } from "../services/events/store-raw-event";
 import { getAuditChatId } from "../services/settings/group-settings";
 import { projectMessage } from "../services/messages/project-message";
@@ -28,6 +28,8 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   if (!normalizedUpdate) {
     return jsonResponse({ ok: true, message: "telegram update ignored" });
   }
+
+  await cancelBirthdayCardFlowOnPrivateCommand(env, normalizedUpdate);
 
   const topicBroadcastDisposition = await handleTopicBroadcastBotUpdate(env, normalizedUpdate);
   if (topicBroadcastDisposition === "handled") {

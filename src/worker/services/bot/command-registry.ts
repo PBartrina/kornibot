@@ -33,15 +33,15 @@ const COMMANDS_BY_ACCESS_LEVEL: Record<BotCommandAccessLevel, PrivateBotCommandD
       accessLevel: "audit_member",
       menuText: "Guarda el teu aniversari.",
     },
-  ],
-  staff: [
     {
       name: "felicitacions",
       command: "felicitacions",
       description: "Puja imatges de felicitacio",
-      accessLevel: "staff",
+      accessLevel: "audit_member",
       menuText: "Puja imatges de felicitacio.",
     },
+  ],
+  staff: [
     {
       name: "kornibot",
       command: "kornibot",

@@ -229,6 +229,7 @@ export type BirthdayPreference = {
   day: number;
   year: number | null;
   wantsAiCard: boolean;
+  allowsPortraitUse: boolean | null;
   promptIdeas: string[];
   updatedAt: string;
   customCard: BirthdayCard | null;

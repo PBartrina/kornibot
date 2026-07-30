@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeD1Databases, createExecutionContext, FakeR2Bucket, SqliteD1Database } from "../helpers/worker-test-env";
 import type { Env } from "../../src/shared/env";
 import { createSessionCookie } from "../../src/worker/services/auth/session";
-import { ensureUpcomingBirthdayWindows } from "../../src/worker/services/birthday/birthday-service";
+import {
+  createBirthdayCard,
+  deleteOwnAvailableBirthdayCard,
+  ensureUpcomingBirthdayWindows,
+} from "../../src/worker/services/birthday/birthday-service";
 import worker from "../../src/worker/index";
 
 const contexts: SqliteD1Database[] = [];
@@ -93,6 +97,7 @@ describe("birthday api", () => {
         day: 23,
         year: 1990,
         wantsAiCard: true,
+        allowsPortraitUse: null,
         promptIdeas: ["books", "hiking"],
       },
     });
@@ -101,6 +106,90 @@ describe("birthday api", () => {
 
     expect(deleteResponse.status).toBe(204);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_preferences").get()).toEqual({ count: 0 });
+  });
+
+  it.each(["pending", "failed", "sending"])("keeps a %s member card available when its birthday preference is deleted", async (status) => {
+    const { db, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (100, 4, 23, 0, '[]');
+
+      INSERT INTO birthday_cards (
+        id, scope_type, user_id, state, r2_key, uploaded_by_user_id
+      )
+      VALUES (10, 'member', 100, 'available', 'birthday/cards/member/100/queued.png', 200);
+
+      INSERT INTO birthday_send_log (
+        user_id, celebration_date, is_initial, scheduled_at, status, birthday_card_id
+      )
+      VALUES (100, '2026-04-23', 1, '2026-04-23T07:15:00.000Z', '${status}', 10);
+    `);
+
+    const response = await sendApiRequest(env, "/api/users/100/birthday", { method: "DELETE" });
+
+    expect(response.status).toBe(204);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_preferences WHERE user_id = 100").get()).toEqual({
+      count: 0,
+    });
+    expect(db.sqlite.prepare("SELECT state FROM birthday_cards WHERE id = 10").get()).toEqual({
+      state: "available",
+    });
+  });
+
+  it("preserves portrait consent and manual cards when staff disables AI greetings", async () => {
+    const { db, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (
+        user_id,
+        month,
+        day,
+        year,
+        wants_ai_card,
+        prompt_ideas_json,
+        allows_portrait_use
+      )
+      VALUES (100, 4, 23, 1990, 1, '["books"]', 1);
+      INSERT INTO birthday_cards (
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        uploaded_by_user_id
+      )
+      VALUES ('member', 100, 'available', 'birthday/cards/member/100/manual.png', 200);
+    `);
+
+    const saveResponse = await sendApiRequest(env, "/api/users/100/birthday", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        month: 5,
+        day: 24,
+        year: 1990,
+        wantsAiCard: false,
+        promptIdeas: ["hiking"],
+        allowsPortraitUse: false,
+      }),
+    });
+
+    expect(saveResponse.status).toBe(200);
+    expect(await saveResponse.json()).toMatchObject({
+      birthday: {
+        month: 5,
+        day: 24,
+        allowsPortraitUse: true,
+      },
+    });
+    expect(db.sqlite.prepare(`
+      SELECT allows_portrait_use
+      FROM birthday_preferences
+      WHERE user_id = 100
+    `).get()).toEqual({ allows_portrait_use: 1 });
+    expect(db.sqlite.prepare("SELECT state FROM birthday_cards WHERE user_id = 100").get()).toEqual({
+      state: "available",
+    });
   });
 
   it("normalizes two-digit birthday years and rejects unrealistic ages", async () => {
@@ -219,6 +308,157 @@ describe("birthday api", () => {
           availableGenericCards: 1,
         },
       ],
+    });
+  });
+
+  it("removes the uploaded object when a duplicate active member card is rejected", async () => {
+    const { db, bucket, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (200, 5, 31, 0, '[]');
+    `);
+
+    await createBirthdayCard(env, {
+      scopeType: "member",
+      windowId: null,
+      userId: 200,
+      uploadedByUserId: 300,
+      file: new File(["first-image"], "first.png", { type: "image/png" }),
+    });
+
+    await expect(createBirthdayCard(env, {
+      scopeType: "member",
+      windowId: null,
+      userId: 200,
+      uploadedByUserId: 300,
+      file: new File(["second-image"], "second.png", { type: "image/png" }),
+    })).rejects.toThrow();
+
+    expect(bucket.puts).toHaveLength(2);
+    expect(bucket.deletedKeys).toEqual([bucket.puts[1]?.key]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_cards").get()).toEqual({
+      count: 1,
+    });
+  });
+
+  it("rejects a member card uploaded for the uploader", async () => {
+    const { db, bucket, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (200, 5, 31, 0, '[]');
+    `);
+
+    await expect(createBirthdayCard(env, {
+      scopeType: "member",
+      windowId: null,
+      userId: 200,
+      uploadedByUserId: 200,
+      file: new File(["self-image"], "self.png", { type: "image/png" }),
+    })).rejects.toThrow("uploaders cannot create their own member card");
+
+    expect(bucket.puts).toEqual([]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_cards").get()).toEqual({ count: 0 });
+  });
+
+  it("exclusively claims a member card before deletion and blocks the sender", async () => {
+    const { db, bucket, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (200, 5, 31, 0, '[]');
+      INSERT INTO birthday_cards (
+        id,
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        file_name,
+        mime_type,
+        uploaded_by_user_id
+      )
+      VALUES (
+        10,
+        'member',
+        200,
+        'available',
+        'birthday/cards/member/200/author.png',
+        'author.png',
+        'image/png',
+        300
+      );
+    `);
+    let senderClaimChanges = -1;
+    let concurrentDeletion: Awaited<ReturnType<typeof deleteOwnAvailableBirthdayCard>> | null = null;
+    vi.spyOn(bucket, "delete").mockImplementation(async () => {
+      concurrentDeletion = await deleteOwnAvailableBirthdayCard(env, {
+        cardId: 10,
+        recipientUserId: 200,
+        uploaderUserId: 300,
+      });
+      const result = db.sqlite.prepare(`
+        UPDATE birthday_cards
+        SET state = 'used',
+            used_at = '2026-07-30T08:08:00.000Z',
+            used_for_user_id = 200
+        WHERE id = 10
+          AND state = 'available'
+          AND deleting_at IS NULL
+      `).run();
+      senderClaimChanges = Number(result.changes);
+    });
+
+    await expect(deleteOwnAvailableBirthdayCard(env, {
+      cardId: 10,
+      recipientUserId: 200,
+      uploaderUserId: 300,
+    })).resolves.toBe("deleted");
+
+    expect(concurrentDeletion).toBe("busy");
+    expect(senderClaimChanges).toBe(0);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_cards WHERE id = 10").get()).toEqual({
+      count: 0,
+    });
+  });
+
+  it("recovers a stale member-card deletion claim", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-30T10:00:00.000Z"));
+    const { db, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (200, 5, 31, 0, '[]');
+      INSERT INTO birthday_cards (
+        id,
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        uploaded_by_user_id,
+        deleting_at,
+        delete_token
+      )
+      VALUES (
+        10,
+        'member',
+        200,
+        'available',
+        'birthday/cards/member/200/stale.png',
+        300,
+        '2026-07-30T09:00:00.000Z',
+        'stale-token'
+      );
+    `);
+
+    await expect(deleteOwnAvailableBirthdayCard(env, {
+      cardId: 10,
+      recipientUserId: 200,
+      uploaderUserId: 300,
+    })).resolves.toBe("deleted");
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_cards WHERE id = 10").get()).toEqual({
+      count: 0,
     });
   });
 

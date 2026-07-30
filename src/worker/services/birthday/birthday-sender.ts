@@ -95,9 +95,12 @@ export async function runBirthdayGreetingSender(
         continue;
       }
 
-      card = candidate.wants_ai_card === 1
-        ? await reserveBirthdayCard(env, candidate.user_id, local.date)
-        : null;
+      card = await reserveBirthdayCard(
+        env,
+        candidate.user_id,
+        local.date,
+        candidate.wants_ai_card === 1,
+      );
       if (card) {
         await markPendingCard(env, candidate.user_id, local.date, card.id);
       }
@@ -164,6 +167,7 @@ async function reserveBirthdayCard(
   env: Env,
   userId: number,
   celebrationDate: string,
+  allowGenericCard: boolean,
 ): Promise<BirthdayCardRow | null> {
   const memberCard = await env.DB.prepare(`
       SELECT id, r2_key, file_name, mime_type
@@ -171,6 +175,7 @@ async function reserveBirthdayCard(
       WHERE scope_type = 'member'
         AND user_id = ?
         AND state = 'available'
+        AND deleting_at IS NULL
       ORDER BY uploaded_at ASC, id ASC
       LIMIT 1
     `)
@@ -179,6 +184,10 @@ async function reserveBirthdayCard(
 
   if (memberCard && await markCardUsed(env, memberCard.id, userId)) {
     return memberCard;
+  }
+
+  if (!allowGenericCard) {
+    return null;
   }
 
   const windowRows = await env.DB.prepare(`
@@ -197,6 +206,7 @@ async function reserveBirthdayCard(
         SELECT id, r2_key, file_name, mime_type
         FROM birthday_cards
         WHERE state = 'available'
+          AND deleting_at IS NULL
           AND (
             scope_type = 'global'
             OR (scope_type = 'window' AND window_id IN (${windowIds.map(() => "?").join(", ")}))
@@ -212,6 +222,7 @@ async function reserveBirthdayCard(
         SELECT id, r2_key, file_name, mime_type
         FROM birthday_cards
         WHERE state = 'available'
+          AND deleting_at IS NULL
           AND scope_type = 'global'
         ORDER BY RANDOM()
         LIMIT 1
@@ -233,6 +244,7 @@ async function markCardUsed(env: Env, cardId: number, userId: number): Promise<b
           used_for_user_id = ?
       WHERE id = ?
         AND state = 'available'
+        AND deleting_at IS NULL
     `)
     .bind(new Date().toISOString(), userId, cardId)
     .run();
@@ -251,14 +263,28 @@ async function markPendingCard(env: Env, userId: number, celebrationDate: string
 }
 
 async function restoreReservedCard(env: Env, cardId: number, userId: number): Promise<void> {
-  await env.DB.prepare(`
-      UPDATE birthday_cards
+  const restored = await env.DB.prepare(`
+      UPDATE OR IGNORE birthday_cards
       SET state = 'available',
           used_at = NULL,
           used_for_user_id = NULL
       WHERE id = ? AND state = 'used' AND used_for_user_id = ?
     `)
     .bind(cardId, userId)
+    .run();
+  if (restored.meta.changes > 0) {
+    return;
+  }
+
+  await env.DB.prepare(`
+      UPDATE birthday_cards
+      SET state = 'disabled',
+          used_at = NULL,
+          used_for_user_id = NULL,
+          disabled_at = COALESCE(disabled_at, ?)
+      WHERE id = ? AND state = 'used' AND used_for_user_id = ?
+    `)
+    .bind(new Date().toISOString(), cardId, userId)
     .run();
 }
 

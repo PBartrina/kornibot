@@ -104,6 +104,53 @@ describe("birthday greeting sender", () => {
     expect(vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input).includes("/sendMessage"))).toHaveLength(1);
   });
 
+  it("sends an assigned member image without requiring AI consent", async () => {
+    const { db, bucket, env } = createEnv();
+    db.sqlite.exec(`
+      INSERT INTO users (user_id, first_name, last_membership_status, updated_at)
+      VALUES (100, 'Ada', 'member', '2026-05-01T00:00:00.000Z');
+
+      INSERT INTO settings (key, value_json)
+      VALUES ('groups.audit_chat_id', '-1002829359850');
+
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (100, 5, 31, 0, '[]');
+
+      INSERT INTO birthday_cards (
+        id,
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        file_name,
+        mime_type,
+        uploaded_by_user_id
+      )
+      VALUES (
+        10,
+        'member',
+        100,
+        'available',
+        'birthday/cards/member/100/manual.png',
+        'manual.png',
+        'image/png',
+        300
+      );
+    `);
+    await bucket.put("birthday/cards/member/100/manual.png", "manual-image", {
+      httpMetadata: { contentType: "image/png" },
+    });
+
+    const result = await runBirthdayGreetingSender(env, new Date("2026-05-31T06:08:00.000Z"));
+
+    expect(result).toEqual({ checked: 1, sent: 1, skipped: 0 });
+    expect(vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input).includes("/sendPhoto"))).toHaveLength(1);
+    expect(db.sqlite.prepare("SELECT state, used_for_user_id FROM birthday_cards WHERE id = 10").get()).toEqual({
+      state: "used",
+      used_for_user_id: 100,
+    });
+  });
+
   it("retries transient member checks before marking a birthday skipped", async () => {
     const { db, env } = createEnv();
     db.sqlite.exec(`
@@ -245,6 +292,93 @@ describe("birthday greeting sender", () => {
     expect(db.sqlite.prepare("SELECT status, birthday_card_id FROM birthday_send_log WHERE user_id = 100").get()).toEqual({
       status: "sent",
       birthday_card_id: 1,
+    });
+  });
+
+  it("keeps a failed send recoverable when the uploader adds a replacement card", async () => {
+    const { db, bucket, env } = createEnv();
+    db.sqlite.exec(`
+      INSERT INTO users (user_id, first_name, last_membership_status, updated_at)
+      VALUES (100, 'Ada', 'member', '2026-05-01T00:00:00.000Z');
+
+      INSERT INTO settings (key, value_json)
+      VALUES ('groups.audit_chat_id', '-1002829359850');
+
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (100, 5, 31, 0, '[]');
+
+      INSERT INTO birthday_cards (
+        id,
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        file_name,
+        mime_type,
+        uploaded_by_user_id
+      )
+      VALUES (
+        10,
+        'member',
+        100,
+        'available',
+        'birthday/cards/member/100/original.png',
+        'original.png',
+        'image/png',
+        300
+      );
+    `);
+    await bucket.put("birthday/cards/member/100/original.png", "original-image", {
+      httpMetadata: { contentType: "image/png" },
+    });
+
+    let photoAttempts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/getChatMember")) {
+        return new Response(JSON.stringify({ ok: true, result: { status: "member" } }));
+      }
+      if (url.pathname.endsWith("/sendPhoto")) {
+        photoAttempts += 1;
+        if (photoAttempts === 1) {
+          db.sqlite.exec(`
+            INSERT INTO birthday_cards (
+              id,
+              scope_type,
+              user_id,
+              state,
+              r2_key,
+              file_name,
+              mime_type,
+              uploaded_by_user_id
+            )
+            VALUES (
+              11,
+              'member',
+              100,
+              'available',
+              'birthday/cards/member/100/replacement.png',
+              'replacement.png',
+              'image/png',
+              300
+            );
+          `);
+        }
+        return new Response(JSON.stringify({ ok: false, description: "temporary" }), { status: 502 });
+      }
+      throw new Error(`unexpected Telegram call: ${url.pathname}`);
+    }));
+
+    const result = await runBirthdayGreetingSender(env, new Date("2026-05-31T06:08:00.000Z"));
+
+    expect(result).toEqual({ checked: 1, sent: 0, skipped: 1 });
+    expect(photoAttempts).toBe(3);
+    expect(db.sqlite.prepare("SELECT id, state FROM birthday_cards ORDER BY id").all()).toEqual([
+      { id: 10, state: "disabled" },
+      { id: 11, state: "available" },
+    ]);
+    expect(db.sqlite.prepare("SELECT status FROM birthday_send_log WHERE user_id = 100").get()).toEqual({
+      status: "failed",
     });
   });
 });

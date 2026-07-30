@@ -279,6 +279,11 @@ CREATE INDEX IF NOT EXISTS idx_birthday_cards_window_state
 CREATE INDEX IF NOT EXISTS idx_birthday_cards_user_state
   ON birthday_cards(user_id, state, uploaded_at);
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_cards_member_author_available_unique
+  ON birthday_cards(user_id, uploaded_by_user_id)
+  WHERE scope_type = 'member'
+    AND state = 'available';
+
 CREATE TABLE IF NOT EXISTS birthday_send_log (
   user_id INTEGER NOT NULL,
   celebration_date TEXT NOT NULL,

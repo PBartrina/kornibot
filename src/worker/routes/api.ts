@@ -16,6 +16,7 @@ import {
   patchBirthdayWindow,
   queryBirthdayAlmanac,
   queryBirthdayCard,
+  queryBirthdayPreference,
   upsertBirthdayPreference,
 } from "../services/birthday/birthday-service";
 import { queryFeed } from "../services/api/feed-query";
@@ -418,11 +419,13 @@ export async function handleApiRequest(
     const userId = Number(path.split("/").at(-2));
     const payload = await request.json<Record<string, unknown>>();
     try {
+      const existing = await queryBirthdayPreference(env.DB, userId);
       const birthday = await upsertBirthdayPreference(env.DB, userId, {
         month: Number(payload.month),
         day: Number(payload.day),
         year: payload.year === null || payload.year === undefined || payload.year === "" ? null : Number(payload.year),
         wantsAiCard: payload.wantsAiCard === true,
+        allowsPortraitUse: existing?.allowsPortraitUse ?? null,
         promptIdeas: Array.isArray(payload.promptIdeas) ? payload.promptIdeas.filter((item): item is string => typeof item === "string") : [],
       });
       return jsonResponse({ ok: true, birthday });
