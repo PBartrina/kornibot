@@ -285,20 +285,43 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_cards_member_author_available_uni
     AND state = 'available';
 
 CREATE TABLE IF NOT EXISTS birthday_send_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
   celebration_date TEXT NOT NULL,
+  is_initial INTEGER NOT NULL DEFAULT 0,
+  scheduled_at TEXT NOT NULL,
   status TEXT NOT NULL,
   birthday_card_id INTEGER,
+  birthday_card_author_user_id INTEGER,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  claimed_at TEXT,
+  next_attempt_at TEXT,
   telegram_message_id INTEGER,
   sent_at TEXT,
   error_message TEXT,
-  PRIMARY KEY (user_id, celebration_date),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
   FOREIGN KEY (birthday_card_id) REFERENCES birthday_cards(id) ON DELETE SET NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_birthday_send_log_date_status
-  ON birthday_send_log(celebration_date, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_send_log_initial_unique
+  ON birthday_send_log(user_id, celebration_date)
+  WHERE is_initial = 1;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_send_log_card_unique
+  ON birthday_send_log(birthday_card_id)
+  WHERE birthday_card_id IS NOT NULL
+    AND status IN ('pending', 'failed', 'sending', 'sent');
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_send_log_member_author_date_unique
+  ON birthday_send_log(user_id, celebration_date, birthday_card_author_user_id)
+  WHERE birthday_card_author_user_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_birthday_send_log_user_slot_unique
+  ON birthday_send_log(user_id, scheduled_at);
+
+CREATE INDEX IF NOT EXISTS idx_birthday_send_log_due
+  ON birthday_send_log(status, celebration_date, next_attempt_at, scheduled_at);
 
 CREATE TABLE IF NOT EXISTS bot_flow_states (
   user_id INTEGER NOT NULL,

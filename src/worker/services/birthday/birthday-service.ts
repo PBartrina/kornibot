@@ -937,14 +937,26 @@ export async function patchBirthdayCard(
     throw new Error("invalid birthday card state");
   }
 
-  await db.prepare(`
+  const updated = await db.prepare(`
       UPDATE birthday_cards
       SET state = ?,
           disabled_at = CASE WHEN ? = 'disabled' THEN COALESCE(disabled_at, ?) ELSE disabled_at END
       WHERE id = ?
+        AND (
+          state = ?
+          OR NOT EXISTS (
+            SELECT 1
+            FROM birthday_send_log
+            WHERE birthday_send_log.birthday_card_id = birthday_cards.id
+              AND birthday_send_log.status IN ('pending', 'failed', 'sending')
+          )
+        )
     `)
-    .bind(state, state, new Date().toISOString(), cardId)
+    .bind(state, state, new Date().toISOString(), cardId, state)
     .run();
+  if (updated.meta.changes !== 1) {
+    throw new Error("birthday card is queued for delivery");
+  }
 
   const next = await db.prepare("SELECT * FROM birthday_cards WHERE id = ?")
     .bind(cardId)
@@ -981,6 +993,12 @@ export async function deleteOwnAvailableBirthdayCard(
         AND user_id = ?
         AND uploaded_by_user_id = ?
         AND state = 'available'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM birthday_send_log
+          WHERE birthday_send_log.birthday_card_id = birthday_cards.id
+            AND birthday_send_log.status IN ('pending', 'failed', 'sending')
+        )
         AND (
           deleting_at IS NULL
           OR deleting_at < ?

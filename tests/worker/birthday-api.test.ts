@@ -422,6 +422,62 @@ describe("birthday api", () => {
     });
   });
 
+  it("keeps a card queued for birthday delivery from being deleted", async () => {
+    const { db, bucket, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (200, 5, 31, 0, '[]');
+
+      INSERT INTO birthday_cards (
+        id,
+        scope_type,
+        user_id,
+        state,
+        r2_key,
+        uploaded_by_user_id
+      )
+      VALUES (
+        10,
+        'member',
+        200,
+        'available',
+        'birthday/cards/member/200/queued.png',
+        300
+      );
+
+      INSERT INTO birthday_send_log (
+        user_id,
+        celebration_date,
+        is_initial,
+        scheduled_at,
+        status,
+        birthday_card_id
+      )
+      VALUES (
+        200,
+        '2026-05-31',
+        1,
+        '2026-05-31T07:15:00.000Z',
+        'pending',
+        10
+      );
+    `);
+    await bucket.put("birthday/cards/member/200/queued.png", "queued-image");
+
+    await expect(deleteOwnAvailableBirthdayCard(env, {
+      cardId: 10,
+      recipientUserId: 200,
+      uploaderUserId: 300,
+    })).resolves.toBe("busy");
+
+    expect(bucket.deletedKeys).toEqual([]);
+    expect(db.sqlite.prepare("SELECT state, deleting_at FROM birthday_cards WHERE id = 10").get()).toEqual({
+      state: "available",
+      deleting_at: null,
+    });
+  });
+
   it("recovers a stale member-card deletion claim", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-30T10:00:00.000Z"));
@@ -644,6 +700,54 @@ describe("birthday api", () => {
     expect(await response.json()).toMatchObject({
       ok: false,
       message: "invalid birthday card state",
+    });
+    expect(db.sqlite.prepare("SELECT state FROM birthday_cards WHERE id = 1").get()).toEqual({
+      state: "available",
+    });
+  });
+
+  it("does not archive a birthday card while its delivery is queued", async () => {
+    const { db, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_cards (
+        id, scope_type, user_id, state, r2_key, file_name, mime_type, size_bytes, uploaded_by_user_id
+      )
+      VALUES (
+        1, 'member', 100, 'available', 'birthday/cards/member/100/queued.png',
+        'queued.png', 'image/png', 8, 999
+      );
+
+      INSERT INTO birthday_send_log (
+        user_id,
+        celebration_date,
+        is_initial,
+        scheduled_at,
+        status,
+        birthday_card_id,
+        birthday_card_author_user_id
+      )
+      VALUES (
+        100,
+        '2026-05-31',
+        1,
+        '2026-05-31T07:15:00.000Z',
+        'pending',
+        1,
+        999
+      );
+    `);
+
+    const response = await sendApiRequest(env, "/api/birthday/cards/1", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ state: "archived" }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      message: "birthday card is queued for delivery",
     });
     expect(db.sqlite.prepare("SELECT state FROM birthday_cards WHERE id = 1").get()).toEqual({
       state: "available",

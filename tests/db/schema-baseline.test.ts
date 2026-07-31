@@ -26,6 +26,7 @@ describe("schema baseline", () => {
       "0005_telegram_media_cache.sql",
       "0006_birthday_portrait_consent.sql",
       "0007_birthday_card_author_uniqueness.sql",
+      "0008_birthday_delivery_schedule.sql",
     ]);
     expect(migration).not.toMatch(/\bALTER\s+TABLE\b/i);
     expect(migration).not.toMatch(/\bDROP\s+TABLE\b/i);
@@ -183,13 +184,21 @@ describe("schema baseline", () => {
       "updated_at",
     ]);
     expect(tableColumns(db, "birthday_send_log")).toEqual([
+      "id",
       "user_id",
       "celebration_date",
+      "is_initial",
+      "scheduled_at",
       "status",
       "birthday_card_id",
+      "birthday_card_author_user_id",
+      "attempt_count",
+      "claimed_at",
+      "next_attempt_at",
       "telegram_message_id",
       "sent_at",
       "error_message",
+      "created_at",
     ]);
     expect(tableColumns(db, "bot_flow_states")).toEqual([
       "user_id",
@@ -226,7 +235,11 @@ describe("schema baseline", () => {
       "idx_birthday_cards_user_state",
       "idx_birthday_cards_window_state",
       "idx_birthday_preferences_month_day",
-      "idx_birthday_send_log_date_status",
+      "idx_birthday_send_log_card_unique",
+      "idx_birthday_send_log_due",
+      "idx_birthday_send_log_initial_unique",
+      "idx_birthday_send_log_member_author_date_unique",
+      "idx_birthday_send_log_user_slot_unique",
       "idx_birthday_windows_dates",
       "idx_birthday_windows_preset_start_unique",
       "idx_dashboard_access_hourly_last_access",
@@ -430,6 +443,129 @@ describe("schema baseline", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("preserves legacy birthday send rows when rebuilding the delivery queue", () => {
+    const migrationsDir = resolve(process.cwd(), "migrations");
+    const db = new DatabaseSync(":memory:");
+
+    try {
+      db.exec(`
+        CREATE TABLE users (
+          user_id INTEGER PRIMARY KEY
+        );
+        CREATE TABLE birthday_cards (
+          id INTEGER PRIMARY KEY,
+          uploaded_by_user_id INTEGER NOT NULL
+        );
+        CREATE TABLE birthday_send_log (
+          user_id INTEGER NOT NULL,
+          celebration_date TEXT NOT NULL,
+          status TEXT NOT NULL,
+          birthday_card_id INTEGER,
+          telegram_message_id INTEGER,
+          sent_at TEXT,
+          error_message TEXT,
+          PRIMARY KEY (user_id, celebration_date)
+        );
+
+        INSERT INTO users (user_id)
+        VALUES (100);
+        INSERT INTO birthday_cards (id, uploaded_by_user_id)
+        VALUES (10, 300);
+        INSERT INTO birthday_send_log (
+          user_id,
+          celebration_date,
+          status,
+          birthday_card_id,
+          telegram_message_id,
+          sent_at
+        )
+        VALUES (
+          100,
+          '2026-05-31',
+          'sent',
+          10,
+          700,
+          '2026-05-31T07:15:01.000Z'
+        );
+      `);
+
+      db.exec(readFileSync(join(migrationsDir, "0008_birthday_delivery_schedule.sql"), "utf8"));
+
+      expect(db.prepare(`
+        SELECT
+          id,
+          user_id,
+          celebration_date,
+          is_initial,
+          scheduled_at,
+          status,
+          birthday_card_id,
+          birthday_card_author_user_id,
+          attempt_count,
+          telegram_message_id,
+          sent_at
+        FROM birthday_send_log
+      `).get()).toEqual({
+        id: 1,
+        user_id: 100,
+        celebration_date: "2026-05-31",
+        is_initial: 1,
+        scheduled_at: "2026-05-31T07:15:01.000Z",
+        status: "sent",
+        birthday_card_id: 10,
+        birthday_card_author_user_id: 300,
+        attempt_count: 1,
+        telegram_message_id: 700,
+        sent_at: "2026-05-31T07:15:01.000Z",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("allows only one birthday delivery per recipient and quarter-hour slot", () => {
+    const db = new SqliteD1Database();
+    contexts.push(db);
+    db.sqlite.exec(`
+      INSERT INTO users (user_id, updated_at)
+      VALUES (100, '2026-05-01T00:00:00.000Z');
+
+      INSERT INTO birthday_send_log (
+        user_id,
+        celebration_date,
+        is_initial,
+        scheduled_at,
+        status
+      )
+      VALUES (
+        100,
+        '2026-05-31',
+        0,
+        '2026-05-31T10:15:00.000Z',
+        'pending'
+      );
+    `);
+
+    expect(() => {
+      db.sqlite.exec(`
+        INSERT INTO birthday_send_log (
+          user_id,
+          celebration_date,
+          is_initial,
+          scheduled_at,
+          status
+        )
+        VALUES (
+          100,
+          '2026-05-31',
+          0,
+          '2026-05-31T10:15:00.000Z',
+          'pending'
+        );
+      `);
+    }).toThrow();
   });
 });
 

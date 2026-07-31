@@ -82,7 +82,9 @@ export default {
         await runHourlyAggregation(env, scheduledAt);
         await runDailyKnownMemberStatusRefresh(env, scheduledAt);
       }
-      await runBirthdayGreetingSender(env, scheduledAt);
+      if (controller.cron === "* * * * *") {
+        await runBirthdayGreetingSender(env, scheduledAt);
+      }
     })());
   },
 };

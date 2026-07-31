@@ -54,6 +54,15 @@ beforeEach(() => {
       });
     }
 
+    if (url.pathname.endsWith("/sendMessage")) {
+      return new Response(JSON.stringify({
+        ok: true,
+        result: { message_id: 700 },
+      }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+
     const chatId = url.searchParams.get("chat_id");
     const userId = url.searchParams.get("user_id");
     const status = chatId === "-1002829359850"
@@ -155,5 +164,43 @@ describe("member status refresh", () => {
     await Promise.all(secondCtx.waits);
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("runs birthday delivery only from the minute cron", async () => {
+    const { db, env } = createEnv();
+    seedFixture(db);
+    db.sqlite.exec(`
+      INSERT INTO birthday_preferences (user_id, month, day, wants_ai_card, prompt_ideas_json)
+      VALUES (100, 5, 7, 0, '[]');
+    `);
+
+    const hourlyCtx = createExecutionContextWithWaits();
+    await worker.scheduled({
+      cron: "0 * * * *",
+      scheduledTime: Date.parse("2026-05-07T08:00:00.000Z"),
+      type: "scheduled",
+    } as ScheduledController, env, hourlyCtx);
+    await Promise.all(hourlyCtx.waits);
+
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM birthday_send_log").get()).toEqual({
+      count: 0,
+    });
+
+    const birthdayCtx = createExecutionContextWithWaits();
+    await worker.scheduled({
+      cron: "* * * * *",
+      scheduledTime: Date.parse("2026-05-07T08:00:00.000Z"),
+      type: "scheduled",
+    } as ScheduledController, env, birthdayCtx);
+    await Promise.all(birthdayCtx.waits);
+
+    expect(db.sqlite.prepare(`
+      SELECT is_initial, scheduled_at, status
+      FROM birthday_send_log
+    `).get()).toEqual({
+      is_initial: 1,
+      scheduled_at: "2026-05-07T08:00:00.000Z",
+      status: "sent",
+    });
   });
 });

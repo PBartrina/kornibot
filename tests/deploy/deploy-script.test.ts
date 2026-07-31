@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -47,6 +47,17 @@ const REAL_WRANGLER_CONFIG = `{
 `;
 
 describe("deploy script helpers", () => {
+  it("configures hourly maintenance and minute birthday retry crons", () => {
+    const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8")) as {
+      triggers?: { crons?: string[] };
+    };
+
+    expect(config.triggers?.crons).toEqual([
+      "0 * * * *",
+      "* * * * *",
+    ]);
+  });
+
   it("parses subcommand and dry-run flag", () => {
     expect(parseCliArgs(["deploy:all", "--dry-run"])).toEqual({
       command: "deploy:all",
